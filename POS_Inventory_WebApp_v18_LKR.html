@@ -155,7 +155,7 @@ const idb={open(){return new Promise((res,rej)=>{const r=indexedDB.open('pos_app
  async get(k){const d=await this.open();return new Promise((res,rej)=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})},
  async set(k,v){const d=await this.open();return new Promise((res,rej)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>res();t.onerror=()=>rej(t.error)})}};
 let fh=null,saveT=null;
-function save(){clearTimeout(saveT);saveT=setTimeout(async()=>{try{await idb.set('db',db)}catch(e){toast('Could not save in browser storage: '+e.message,1)}
+function save(){fillBarcodes();clearTimeout(saveT);saveT=setTimeout(async()=>{try{await idb.set('db',db)}catch(e){toast('Could not save in browser storage: '+e.message,1)}
   if(fh&&ui.fileState==='ok'){try{const w=await fh.createWritable();await w.write(JSON.stringify(db));await w.close()}catch(e){ui.fileState='needs';render()}}},250)}
 async function linkFile(){
   if(!window.showSaveFilePicker)return toast('Disk-file sync needs Chrome or Edge. Use Backup (Settings) instead.',1);
@@ -309,7 +309,7 @@ function returnModal(id){const s=db.sales.find(x=>x.id===id);
 
 /* ---- Products ---- */
 function prodRows(){const q=ui.ps.toLowerCase();return db.products.filter(p=>!q||p.name.toLowerCase().includes(q)||(p.barcode||'').toLowerCase().includes(q)||(p.category||'').toLowerCase().includes(q)).map(p=>{const st=stockStatus(p),ex=expStatus(p);
-  return `<tr><td>${thumb(p,44)} <span class="muted">${esc(p.barcode)}</span></td><td><b>${esc(p.name)}</b><div class="muted">${esc(p.category||'')}${p.hsn?' · HSN '+esc(p.hsn):''}</div></td>${isAdmin()?`<td class="r">${money(p.cost)}</td>`:''}<td class="r">${money(p.price)}</td><td class="r">${p.minPrice?money(p.minPrice):'-'}</td><td class="r">${p.stock} ${esc(p.unit||'')}</td>
+  return `<tr><td>${thumb(p,44)} <span class="muted">${esc(p.barcode)}</span> <button class="sm w" data-label="${p.id}" title="Print barcode label">🏷 Label</button></td><td><b>${esc(p.name)}</b><div class="muted">${esc(p.category||'')}${p.hsn?' · HSN '+esc(p.hsn):''}</div></td>${isAdmin()?`<td class="r">${money(p.cost)}</td>`:''}<td class="r">${money(p.price)}</td><td class="r">${p.minPrice?money(p.minPrice):'-'}</td><td class="r">${p.stock} ${esc(p.unit||'')}</td>
   <td><span class="tag ${st}">${st==='out'?'OUT':st==='low'?'LOW':'OK'}</span> ${ex?`<span class="tag exp">${ex==='exp'?'EXPIRED':'EXPIRING'}</span>`:''}<div class="muted">${p.exp?'exp '+p.exp:''}</div></td>
   <td>${isAdmin()?`<button class="sm" data-act="editp" data-id="${p.id}">Edit</button> <button class="sm w" data-act="adjp" data-id="${p.id}">Stock</button> <button class="sm r2" data-act="delp" data-id="${p.id}">✕</button>`:''}</td></tr>`}).join('')||'<tr><td colspan="8" class="muted">No products</td></tr>'}
 VIEWS.products=()=>`<h2>Products & Inventory</h2><div class="panel"><div class="row"><input id="ps" placeholder="Search name, barcode, category..." style="width:300px" value="${esc(ui.ps)}">${isAdmin()?'<button class="g" data-act="addp">+ Add product</button><button class="w" data-act="exportprod">Export CSV</button>':''}<span class="muted">Total stock value: ${isAdmin()?money(sum(db.products,p=>p.stock*p.cost)):'-'}</span></div>
@@ -317,18 +317,19 @@ VIEWS.products=()=>`<h2>Products & Inventory</h2><div class="panel"><div class="
 function productModal(id,pre){const p=id?prod(id):(pre||{});const cats=[...new Set(db.products.map(x=>x.category).filter(Boolean))];
   openModal(id?'Edit product':'Add product',`<datalist id="cats">${cats.map(c=>`<option>${esc(c)}</option>`).join('')}</datalist><div class="frm">
    <div class="fld"><label>Product name *</label><input name="name" value="${esc(p.name)}" required></div>
-   <div class="fld"><label>Barcode (scan here)</label><div style="display:flex;gap:4px"><input name="barcode" value="${esc(p.barcode)}" autocomplete="off" style="flex:1;min-width:0"><button type="button" data-act="scanfield" data-target="input[name=barcode]" title="Scan with camera">📷</button></div></div>
+   <div class="fld"><label>Barcode (blank = auto)</label><div style="display:flex;gap:4px"><input name="barcode" value="${esc(p.barcode)}" autocomplete="off" style="flex:1;min-width:0"><button type="button" data-act="scanfield" data-target="input[name=barcode]" title="Scan with camera">📷</button></div></div>
    <div class="fld"><label>Category</label><input name="category" list="cats" value="${esc(p.category)}"></div><div class="fld"><label>Unit</label><input name="unit" value="${esc(p.unit||'pcs')}"></div>
    <div class="fld"><label>Cost price</label><input type="number" step="any" min="0" name="cost" value="${p.cost??''}" required></div><div class="fld"><label>Selling price *</label><input type="number" step="any" min="0" name="price" value="${p.price??''}" required></div><div class="fld"><label>Minimum selling price</label><input type="number" step="any" min="0" name="minPrice" value="${p.minPrice??''}" placeholder="optional"></div>
    <div class="fld"><label>Tax % (blank = default ${db.settings.tax}%)</label><input type="number" step="any" min="0" name="tax" value="${p.tax??''}"></div><div class="fld"><label>Minimum stock alert</label><input type="number" min="0" name="min" value="${p.min??''}" placeholder="default ${db.settings.lowDefault}"></div>
-   ${id?'':`<div class="fld"><label>Opening stock</label><input type="number" step="any" min="0" name="stock" value="0"></div>`}<div class="fld"><label>Expiry date</label><input type="date" name="exp" value="${esc(p.exp||'')}"></div><div class="fld"><label>HSN code</label><input name="hsn" value="${esc(p.hsn)}"></div></div>${imgBox(p)}`,f=>{
+   ${id?'':`<div class="fld"><label>Opening stock</label><input type="number" step="any" min="0" name="stock" value="0"></div>`}<div class="fld"><label>M.F. date</label><input type="date" name="mfd" value="${esc(p.mfd||'')}"></div><div class="fld"><label>Expiry date</label><input type="date" name="exp" value="${esc(p.exp||'')}"></div><div class="fld"><label>HSN code</label><input name="hsn" value="${esc(p.hsn)}"></div></div>${imgBox(p)}`,f=>{
     const name=f.name.trim();if(!name)throw new Error('Name required');const bc=(f.barcode||'').trim();
     if(db.products.some(x=>x.id!==id&&x.name.toLowerCase()===name.toLowerCase()))throw new Error('A product with this name already exists');
+    if(f.mfd&&f.exp&&f.exp<f.mfd)throw new Error('Expiry date cannot be before M.F. date');
     if(bc&&db.products.some(x=>x.id!==id&&x.barcode===bc))throw new Error('This barcode is already used by another product');
     if(!(Number(f.price)>=0)||!(Number(f.cost)>=0))throw new Error('Prices must be 0 or more');
     if(f.minPrice!==''&&!(Number(f.minPrice)>=0))throw new Error('Minimum selling price must be 0 or more');
     if(f.minPrice!==''&&Number(f.minPrice)>Number(f.price))throw new Error('Minimum selling price cannot be higher than the selling price');
-    const d={name,barcode:bc,category:f.category.trim(),unit:f.unit.trim(),cost:Number(f.cost),price:Number(f.price),minPrice:f.minPrice===''?null:Number(f.minPrice),tax:f.tax===''?null:Number(f.tax),min:f.min===''?null:Number(f.min),exp:f.exp||'',hsn:(f.hsn||'').trim(),img:f.img||''};
+    const d={name,barcode:bc,category:f.category.trim(),unit:f.unit.trim(),cost:Number(f.cost),price:Number(f.price),minPrice:f.minPrice===''?null:Number(f.minPrice),tax:f.tax===''?null:Number(f.tax),min:f.min===''?null:Number(f.min),mfd:f.mfd||'',exp:f.exp||'',hsn:(f.hsn||'').trim(),img:f.img||''};
     if(id)Object.assign(p,d);else{d.id=uid();window._newProd=d.id;d.stock=Number(f.stock)||0;db.products.push(d);if(d.stock)db.moves.push({date:ld(),type:'Opening',ref:'-',pid:d.id,qty:d.stock})}save();toast('Product saved')})}
 function adjustModal(id){const p=prod(id);openModal('Stock adjustment - '+p.name,`<p>Current stock: <b>${p.stock}</b></p><div class="frm"><div class="fld"><label>Quantity (+ add / - remove)</label><input type="number" step="any" name="q" required></div>
   <div class="fld"><label>Reason</label><select name="why"><option>Count correction</option><option>Damaged</option><option>Expired</option><option>Lost / theft</option><option>Found</option></select></div></div>`,f=>{
@@ -973,4 +974,45 @@ let idleTimer=null;function resetIdleLock(){clearTimeout(idleTimer);if(ui.user)i
 // Expose a version marker for support and automated smoke tests.
 window.POS_APP_VERSION='13.0.0';
 boot();
-</script></body></html>
+</script><script>
+const C128='212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112'.split(' ');
+function barcodeSVG(t){const v=[...t].map(c=>c.charCodeAt(0)-32);if(v.some(n=>n<0||n>94))return '';
+  let start=104;if(/^(\d\d){2,}$/.test(t)){start=105;v.length=0;t.match(/\d\d/g).forEach(d=>v.push(+d))}
+  const sum=v.reduce((a,n,i)=>a+n*(i+1),start)%103;let x=10,r='';
+  [start,...v,sum,106].forEach(n=>[...C128[n]].forEach((w,i)=>{if(i%2===0)r+='<rect x="'+x+'" width="'+w+'" height="40"/>';x+=+w}));
+  return '<svg viewBox="0 0 '+(x+10)+' 40" preserveAspectRatio="none" shape-rendering="crispEdges">'+r+'</svg>'}
+function fillBarcodes(){if(!db||!db.products)return;const used=new Set(db.products.map(p=>String(p.barcode||'')));let n=20000000;
+  db.products.forEach(p=>{if(!String(p.barcode||'').trim()){do n++;while(used.has(String(n)));p.barcode=String(n);used.add(p.barcode)}})}
+const dmy=d=>d?d.split('-').reverse().join('/'):'';
+function labelHTML(p,w=50,h=30){const sd=x=>w<55?dmy(x).replace(/\/\d\d(\d\d)$/,'/$1'):dmy(x);
+  const pt=Math.max(5,Math.min(9,Math.min(h*0.3,w*(w<35?0.185:0.19)))),bh=Math.max(5,h*(h<23?0.26:0.3));
+  const d=[p.mfd?'MFD '+sd(p.mfd):'',p.exp?'EXP '+sd(p.exp):''].filter(Boolean).join(' &nbsp;');
+  return '<div class="lbl" style="width:'+w+'mm;height:'+h+'mm;font-size:'+pt.toFixed(1)+'pt;--bh:'+bh.toFixed(1)+'mm"><b>'+esc(db.settings.biz)+'</b><div>'+esc(p.name)+'</div>'+barcodeSVG(String(p.barcode))+'<div>'+esc(p.barcode)+'</div><b>'+money(p.price)+'</b>'+(d?'<div>'+d+'</div>':'')+'</div>'}
+function labelDialog(id){fillBarcodes();save();const p=prod(id);if(!barcodeSVG(String(p.barcode)))return toast('This barcode has characters that cannot be printed',1);
+  const o=document.createElement('div');o.id='lbldlg';
+  const Z=['50x30','40x30','38x25','40x20','30x20'];let last={};try{last=JSON.parse(localStorage.getItem('lblSize'))||{}}catch(e){}
+  o.innerHTML='<div class="panel"><h3>Print barcode labels</h3><div id="lblpv"></div><div class="fld"><label>Sticker size (width x height)</label><select id="lblz">'+Z.map(z=>'<option value="'+z+'">'+z.replace('x',' x ')+' mm</option>').join('')+'<option value="c">Other size...</option></select></div><div id="lblc" class="row"><input id="lblw" type="number" min="25" max="100" placeholder="Width mm" style="width:110px"><input id="lblh" type="number" min="15" max="100" placeholder="Height mm" style="width:110px"></div><div class="fld"><label>Paper</label><select id="lbls"><option value="roll">Label roll (sticker printer)</option><option value="a4">A4 sticker sheet</option></select></div><div class="fld"><label>How many labels</label><input id="lblq" type="number" min="1" max="500" value="1"></div><button id="lblgo">Print</button> <button class="w" id="lblx">Close</button></div>';
+  document.body.appendChild(o);const $o=x=>o.querySelector(x);
+  if(last.z)$o('#lblz').value=last.z;if(last.a)$o('#lbls').value=last.a;$o('#lblw').value=last.w||'';$o('#lblh').value=last.h||'';
+  const size=()=>{const z=$o('#lblz').value;if(z!=='c')return z.split('x').map(Number);const w=+$o('#lblw').value,h=+$o('#lblh').value;return w>=25&&w<=100&&h>=15&&h<=100?[w,h]:null};
+  const show=()=>{$o('#lblc').style.display=$o('#lblz').value==='c'?'':'none';const z=size();$o('#lblpv').innerHTML=z?labelHTML(p,...z):'<p class="muted">Enter width 25-100 mm and height 15-100 mm</p>'};
+  o.oninput=show;show();$o('#lblx').onclick=()=>o.remove();
+  $o('#lblgo').onclick=()=>{const z=size();if(!z)return toast('Enter a valid sticker size',1);const [w,h]=z,q=Math.min(500,Math.max(1,parseInt($o('#lblq').value)||1)),a4=$o('#lbls').value==='a4';
+    try{localStorage.setItem('lblSize',JSON.stringify({z:$o('#lblz').value,a:$o('#lbls').value,w:$o('#lblw').value,h:$o('#lblh').value}))}catch(e){}
+    const box=document.createElement('div');box.id='lblprint';box.className=a4?'a4':'roll';box.innerHTML=labelHTML(p,w,h).repeat(q);
+    if(a4)box.style.gridTemplateColumns='repeat('+Math.floor((194+3)/(w+3))+','+w+'mm)';
+    const st=document.createElement('style');st.textContent=a4?'@page{size:A4;margin:8mm}':'@page{size:'+w+'mm '+h+'mm;margin:0}';
+    document.head.appendChild(st);document.body.appendChild(box);document.body.classList.add('plbl');
+    const done=()=>{box.remove();st.remove();document.body.classList.remove('plbl');removeEventListener('afterprint',done)};
+    addEventListener('afterprint',done);setTimeout(()=>window.print(),100)}}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-label]');if(b)labelDialog(b.dataset.label)});
+</script>
+<style>
+#lbldlg{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:9999}#lbldlg .panel{width:290px;max-height:90vh;overflow:auto}
+.lbl{box-sizing:border-box;padding:.5mm 1mm;overflow:hidden;text-align:center;background:#fff;color:#000;font-family:Arial,sans-serif;line-height:1.1;margin:0 auto}
+.lbl div{white-space:nowrap;overflow:hidden}.lbl svg{display:block;width:100%;height:var(--bh);fill:#000}
+#lblprint{display:none}
+@media print{body.plbl>*:not(#lblprint){display:none!important}body.plbl{margin:0;padding:0;background:#fff}body.plbl #lblprint,body.plbl #lblprint *{visibility:visible}body.plbl #lblprint{display:block}
+#lblprint.a4{display:grid!important;gap:3mm;justify-content:center}#lblprint.a4 .lbl{break-inside:avoid}#lblprint.roll .lbl{break-after:page}#lblprint.roll .lbl:last-child{break-after:auto}}
+</style>
+</body></html>
