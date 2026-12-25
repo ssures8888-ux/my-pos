@@ -121,6 +121,7 @@ const cust=id=>db.customers.find(c=>c.id===id)||db.customers[0];
 const supp=id=>db.suppliers.find(s=>s.id===id);
 const isAdmin=()=>ui.user&&ui.user.role==='Admin';
 function nextNo(key,prefix,list){let n=db.counters[key];let no;do{n++;no=prefix+(localStorage.getItem('devLetter')||'')+String(n).padStart(4,'0')}while(list.some(x=>x.no===no));db.counters[key]=n;return no}
+const needsStock=p=>!p.noAlert&&stockStatus(p)!=='ok';
 function stockStatus(p){return p.stock<=0?'out':(p.stock<=(p.min==null||p.min===''?db.settings.lowDefault:p.min)?'low':'ok')}
 function expStatus(p){if(!p.exp)return '';const d=Math.round((new Date(p.exp+'T12:00:00')-new Date(ld()+'T12:00:00'))/864e5);return d<0?'exp':(d<=db.settings.expDays?'soon':'')}
 const sp=s=>s.paidAmt!=null?s.paidAmt:(s.method==='Credit'?0:s.total);
@@ -215,7 +216,7 @@ VIEWS.dashboard=()=>{
   const S=f=>sum(db.sales.filter(s=>f(s.date)),saleNet);
   const yearSales=db.sales.filter(s=>s.date.startsWith(y)),yp=sum(yearSales,s=>saleNet(s)-saleCogs(s));
   const expY=sum(db.expenses.filter(e=>e.type==='Expense'&&e.date.startsWith(y)),e=>e.amount),inc=sum(db.expenses.filter(e=>e.type==='Other Income'&&e.date.startsWith(y)),e=>e.amount);
-  const low=db.products.filter(p=>stockStatus(p)!=='ok'),exp=db.products.filter(p=>expStatus(p));
+  const low=db.products.filter(needsStock),exp=db.products.filter(p=>expStatus(p));
   const days=[...Array(14)].map((_,i)=>addDays(t,i-13));
   const dv=days.map(d=>sum(db.sales.filter(s=>s.date===d),saleNet));
   const months=[...Array(12)].map((_,i)=>y+'-'+String(i+1).padStart(2,'0'));
@@ -239,7 +240,7 @@ VIEWS.dashboard=()=>{
   <div class="grid2"><div class="panel"><h3>Daily revenue (last 14 days)</h3>${barChart(days.map(d=>d.slice(5)),dv,420,120)}</div>
    <div class="panel"><h3>Monthly sales vs purchases (${y})</h3>${barChart(months.map(m=>m.slice(5)),ms,420,120)}${isAdmin()?`<div class="muted">Purchases total by month:</div>${barChart(months.map(m=>m.slice(5)),mp,420,60,'#e08a00')}`:''}</div></div>
   <div class="grid2"><div class="panel"><h3>Top selling products</h3>${hbar(top)}</div><div class="panel"><h3>Category-wise sales (${y})</h3>${hbar(Object.entries(cat).sort((a,b)=>b[1]-a[1]).map(([n,v])=>[n,v,money(v)]))}</div></div>
-  <div class="grid2"><div class="panel"><h3>⚠ Low stock</h3>${low.length?`<table>${low.slice(0,10).map(p=>`<tr><td>${esc(p.name)}</td><td class="r">${p.stock}</td><td><span class="tag ${stockStatus(p)}">${stockStatus(p)==='out'?'OUT':'LOW'}</span></td></tr>`).join('')}</table>`:'<div class="muted">✔ All good</div>'}</div>
+  <div class="grid2"><div class="panel"><h3>⚠ Low stock</h3>${low.length?`<table>${low.slice(0,10).map(p=>`<tr><td>${esc(p.name)}</td><td class="r">${p.stock}</td><td><span class="tag ${stockStatus(p)}">${stockStatus(p)==='out'?'OUT':'LOW'}</span></td><td class="r"><button class="sm w" data-noalert="${p.id}" title="Season over: remove from low stock">✕ Remove</button></td></tr>`).join('')}</table>`:'<div class="muted">✔ All good</div>'}</div>
   <div class="panel"><h3>⏳ Expiry alerts</h3>${exp.length?`<table>${exp.slice(0,10).map(p=>`<tr><td>${esc(p.name)}</td><td>${p.exp}</td><td><span class="tag ${expStatus(p)==='exp'?'exp':'low'}">${expStatus(p)==='exp'?'EXPIRED':'SOON'}</span></td></tr>`).join('')}</table>`:'<div class="muted">✔ Nothing expiring</div>'}</div></div>`};
 
 /* ---- POS ---- */
@@ -321,7 +322,7 @@ function productModal(id,pre){const p=id?prod(id):(pre||{});const cats=[...new S
    <div class="fld"><label>Category</label><input name="category" list="cats" value="${esc(p.category)}"></div><div class="fld"><label>Unit</label><input name="unit" value="${esc(p.unit||'pcs')}"></div>
    <div class="fld"><label>Cost price</label><input type="number" step="any" min="0" name="cost" value="${p.cost??''}" required></div><div class="fld"><label>Selling price *</label><input type="number" step="any" min="0" name="price" value="${p.price??''}" required></div><div class="fld"><label>Minimum selling price</label><input type="number" step="any" min="0" name="minPrice" value="${p.minPrice??''}" placeholder="optional"></div>
    <div class="fld"><label>Tax % (blank = default ${db.settings.tax}%)</label><input type="number" step="any" min="0" name="tax" value="${p.tax??''}"></div><div class="fld"><label>Minimum stock alert</label><input type="number" min="0" name="min" value="${p.min??''}" placeholder="default ${db.settings.lowDefault}"></div>
-   ${id?'':`<div class="fld"><label>Opening stock</label><input type="number" step="any" min="0" name="stock" value="0"></div>`}<div class="fld"><label>M.F. date</label><input type="date" name="mfd" value="${esc(p.mfd||'')}"></div><div class="fld"><label>Expiry date</label><input type="date" name="exp" value="${esc(p.exp||'')}"></div><div class="fld"><label>HSN code</label><input name="hsn" value="${esc(p.hsn)}"></div></div>${imgBox(p)}`,f=>{
+   ${id?'':`<div class="fld"><label>Opening stock</label><input type="number" step="any" min="0" name="stock" value="0"></div>`}<div class="fld"><label><input type="checkbox" name="noAlert" style="width:auto" ${p.noAlert?'checked':''}> Season product: hide from low stock</label></div><div class="fld"><label>M.F. date</label><input type="date" name="mfd" value="${esc(p.mfd||'')}"></div><div class="fld"><label>Expiry date</label><input type="date" name="exp" value="${esc(p.exp||'')}"></div><div class="fld"><label>HSN code</label><input name="hsn" value="${esc(p.hsn)}"></div></div>${imgBox(p)}`,f=>{
     const name=f.name.trim();if(!name)throw new Error('Name required');const bc=(f.barcode||'').trim();
     if(db.products.some(x=>x.id!==id&&x.name.toLowerCase()===name.toLowerCase()))throw new Error('A product with this name already exists');
     if(f.mfd&&f.exp&&f.exp<f.mfd)throw new Error('Expiry date cannot be before M.F. date');
@@ -329,7 +330,7 @@ function productModal(id,pre){const p=id?prod(id):(pre||{});const cats=[...new S
     if(!(Number(f.price)>=0)||!(Number(f.cost)>=0))throw new Error('Prices must be 0 or more');
     if(f.minPrice!==''&&!(Number(f.minPrice)>=0))throw new Error('Minimum selling price must be 0 or more');
     if(f.minPrice!==''&&Number(f.minPrice)>Number(f.price))throw new Error('Minimum selling price cannot be higher than the selling price');
-    const d={name,barcode:bc,category:f.category.trim(),unit:f.unit.trim(),cost:Number(f.cost),price:Number(f.price),minPrice:f.minPrice===''?null:Number(f.minPrice),tax:f.tax===''?null:Number(f.tax),min:f.min===''?null:Number(f.min),mfd:f.mfd||'',exp:f.exp||'',hsn:(f.hsn||'').trim(),img:f.img||''};
+    const d={name,barcode:bc,category:f.category.trim(),unit:f.unit.trim(),cost:Number(f.cost),price:Number(f.price),minPrice:f.minPrice===''?null:Number(f.minPrice),tax:f.tax===''?null:Number(f.tax),min:f.min===''?null:Number(f.min),noAlert:!!f.noAlert,mfd:f.mfd||'',exp:f.exp||'',hsn:(f.hsn||'').trim(),img:f.img||''};
     if(id)Object.assign(p,d);else{d.id=uid();window._newProd=d.id;d.stock=Number(f.stock)||0;db.products.push(d);if(d.stock)db.moves.push({date:ld(),type:'Opening',ref:'-',pid:d.id,qty:d.stock})}save();toast('Product saved')})}
 function adjustModal(id){const p=prod(id);openModal('Stock adjustment - '+p.name,`<p>Current stock: <b>${p.stock}</b></p><div class="frm"><div class="fld"><label>Quantity (+ add / - remove)</label><input type="number" step="any" name="q" required></div>
   <div class="fld"><label>Reason</label><select name="why"><option>Count correction</option><option>Damaged</option><option>Expired</option><option>Lost / theft</option><option>Found</option></select></div></div>`,f=>{
@@ -461,7 +462,7 @@ function purchaseModal(id){const E=id?db.purchases.find(x=>x.id===id):null,d0=E?
 VIEWS.customers=()=>`<h2>Customers</h2><div class="panel"><div class="row"><input id="cs" placeholder="Search..." value="${esc(ui.cs)}"><button class="g" data-act="addc">+ Add customer</button><button class="w" data-act="smsall">📩 SMS all overdue</button></div>
  <table><tr><th>Name</th><th>Phone</th><th>Address</th><th class="r">Total purchases</th><th class="r">Outstanding</th><th></th></tr><tbody id="tbl">${custRows()}</tbody></table></div>`;
 function custRows(){const q=ui.cs.toLowerCase();return db.customers.filter(c=>!q||c.name.toLowerCase().includes(q)||(c.phone||'').includes(q)).map(c=>{const b=custBal(c.id);return `<tr><td><b>${esc(c.name)}</b></td><td>${esc(c.phone)}</td><td>${esc(c.addr)}</td><td class="r">${money(sum(db.sales.filter(s=>s.custId===c.id),s=>s.total-s.retTotal))}</td><td class="r" style="color:${b>0?'#c0392b':'inherit'}"><b>${money(b)}</b></td>
-  <td><button class="sm" data-act="hist" data-id="${c.id}">History</button> ${c.id!=='C0'?`<button class="sm" data-act="smsc" data-id="${c.id}">📩 SMS</button> <button class="sm a" data-act="payc" data-id="${c.id}">Receive pay</button> <button class="sm w" data-act="editc" data-id="${c.id}">Edit</button>`:''}</td></tr>`}).join('')}
+  <td><button class="sm" data-act="hist" data-id="${c.id}">History</button> ${c.id!=='C0'?`<button class="sm" data-act="smsc" data-id="${c.id}">📩 SMS</button> <button class="sm g" data-wadue="${c.id}">🟢 WhatsApp</button> <button class="sm a" data-act="payc" data-id="${c.id}">Receive pay</button> <button class="sm w" data-act="editc" data-id="${c.id}">Edit</button>`:''}</td></tr>`}).join('')}
 function custModal(id){const c=id?cust(id):{};openModal(id?'Edit customer':'Add customer',`<div class="frm"><div class="fld"><label>Name *</label><input name="name" value="${esc(c.name)}" required></div><div class="fld"><label>Phone</label><input name="phone" value="${esc(c.phone)}"></div></div><div class="fld"><label>Address</label><input name="addr" value="${esc(c.addr)}" style="width:100%"></div>`,f=>{
   if(!f.name.trim())throw new Error('Name required');if(id)Object.assign(c,{name:f.name.trim(),phone:f.phone,addr:f.addr});else{db.counters.cid++;db.customers.push({id:'C'+db.counters.cid,name:f.name.trim(),phone:f.phone,addr:f.addr})}save()})}
 function payModal(type,id){const e=type==='cust'?cust(id):supp(id),bal=type==='cust'?custBal(id):suppBal(id);
@@ -611,7 +612,7 @@ function alerts(){const A=[],st=db.settings;
     if(soon.length)A.push({l:'warn',t:`${soon.length} supplier payment(s) fall due within 7 days - ${money(sum(soon,d=>d.bal))}`});
     loanAlerts().forEach(x=>A.push({l:x.days<0?'bad':'warn',t:`Loan EMI ${x.days<0?'overdue by '+(-x.days)+' day(s)':x.days===0?'due TODAY':'due in '+x.days+' day(s)'}: ${x.l.lender} - ${money(x.l.emi)}`,act:'payloan',id:x.l.id,lab:'Pay EMI'}));
     const b=balances();Object.keys(b).forEach(k=>{if(b[k]<-0.005)A.push({l:'bad',t:`${accName(k)} balance is negative (${money(b[k])}) - check your entries`})})}
-  const low=db.products.filter(p=>stockStatus(p)!=='ok').length;if(low)A.push({l:'warn',t:`${low} product(s) low or out of stock`});
+  const low=db.products.filter(needsStock).length;if(low)A.push({l:'warn',t:`${low} product(s) low or out of stock`});
   const ex=db.products.filter(p=>expStatus(p)).length;if(ex)A.push({l:'warn',t:`${ex} product(s) expired or expiring soon`});
   return A}
 function alertsHTML(){const A=alerts();if(!A.length)return '<div class="panel" style="border-left:5px solid #2e9e6b">✔ No alerts - everything looks fine.</div>';
@@ -619,7 +620,7 @@ function alertsHTML(){const A=alerts();if(!A.length)return '<div class="panel" s
 function finCards(card){const B=bs();const nx=loanAlerts()[0];
   return card('CASH IN HAND',money(B.cash),'')+card('BANK BALANCE',money(B.bank),db.banks.map(b=>b.name).join(', ').slice(0,38))+card('LOANS OUTSTANDING',money(B.lt),nx?'next EMI: '+nx.l.nextDue:'no EMI due soon',B.lt>0&&nx&&nx.days<0?'red':'')+card('PAYABLE TO SUPPLIERS',money(B.pay),'you owe suppliers')+card('NET WORTH',money(B.equity),'assets minus liabilities')}
 function duesPanels(){const cd=custDues();
-  let h=`<div class="panel"><h3>👥 Customers - money to collect: ${money(sum(cd,d=>d.bal))}</h3>`+(cd.length?`<table><tr><th>Customer</th><th>Phone</th><th class="r">Amount due</th><th>Oldest unpaid</th><th>Status</th><th></th></tr>${cd.slice(0,15).map(d=>`<tr><td><b>${esc(d.c.name)}</b></td><td>${esc(d.c.phone)}</td><td class="r"><b>${money(d.bal)}</b></td><td>${d.oldest} (${d.age}d)</td><td>${d.over>0?`<span class="tag out">OVERDUE ${d.over}d</span>`:'<span class="tag ok">in credit period</span>'}</td><td><button class="sm" data-act="smsc" data-id="${d.c.id}">📩 SMS</button> <button class="sm a" data-act="payc" data-id="${d.c.id}">Receive</button></td></tr>`).join('')}</table>`:'<div class="muted">✔ No customer owes you money</div>')+'</div>';
+  let h=`<div class="panel"><h3>👥 Customers - money to collect: ${money(sum(cd,d=>d.bal))}</h3>`+(cd.length?`<table><tr><th>Customer</th><th>Phone</th><th class="r">Amount due</th><th>Oldest unpaid</th><th>Status</th><th></th></tr>${cd.slice(0,15).map(d=>`<tr><td><b>${esc(d.c.name)}</b></td><td>${esc(d.c.phone)}</td><td class="r"><b>${money(d.bal)}</b></td><td>${d.oldest} (${d.age}d)</td><td>${d.over>0?`<span class="tag out">OVERDUE ${d.over}d</span>`:'<span class="tag ok">in credit period</span>'}</td><td><button class="sm" data-act="smsc" data-id="${d.c.id}">📩 SMS</button> <button class="sm g" data-wadue="${d.c.id}">🟢 WhatsApp</button> <button class="sm a" data-act="payc" data-id="${d.c.id}">Receive</button></td></tr>`).join('')}</table>`:'<div class="muted">✔ No customer owes you money</div>')+'</div>';
   if(isAdmin()){const sd=suppDues();
     h+=`<div class="grid2"><div class="panel"><h3>🏭 Suppliers - money to pay: ${money(sum(sd,d=>d.bal))}</h3>`+(sd.length?`<table><tr><th>Supplier</th><th class="r">Amount due</th><th>Oldest bill</th><th>Status</th><th></th></tr>${sd.map(d=>`<tr><td><b>${esc(d.s.name)}</b></td><td class="r"><b>${money(d.bal)}</b></td><td>${d.oldest} (${d.age}d)</td><td>${d.over>0?`<span class="tag out">OVERDUE ${d.over}d</span>`:d.age>=db.settings.supDays-7?'<span class="tag low">due soon</span>':'<span class="tag ok">ok</span>'}</td><td><button class="sm a" data-act="pays" data-id="${d.s.id}">Pay</button></td></tr>`).join('')}</table>`:'<div class="muted">✔ You owe no supplier</div>')+'</div>';
     const ls=db.loans.filter(l=>l.type==='taken'&&loanOut(l)>0.005);
@@ -748,7 +749,7 @@ async function aiFill(){const im=$('#imgdata');if(!im||!im.value)return toast('A
    const j=JSON.parse(t.match(/\{[\s\S]*\}/)[0]),set=(n,v)=>{const e=document.querySelector('#modalroot [name='+n+']');if(e&&v!=null&&v!==''&&(!e.value||(n==='unit'&&e.value==='pcs')))e.value=v};
    set('name',j.name);set('category',j.category);set('unit',j.unit);set('hsn',j.hsn);set('tax',j.gst);toast('AI filled the empty fields - please verify HSN and GST')}catch(e){toast(e.message,1)}}
 function snap(){const B=bs(),m=ld().slice(0,7)+'-01',S=db.sales.filter(s=>s.date>=m),tp={};S.forEach(s=>s.lines.forEach(l=>tp[l.name]=(tp[l.name]||0)+l.net));
-  return JSON.stringify({business:db.settings.biz,currency:db.settings.cur,today:ld(),monthSales:round2(sum(S,s=>s.total)),monthProfit:round2(sum(S,s=>saleNet(s)-saleCogs(s))),allTimeProfit:round2(profitAll()),assets:B.assets,liabilities:B.liabs,equity:round2(B.equity),topProductsThisMonth:Object.entries(tp).sort((a,b)=>b[1]-a[1]).slice(0,10),lowOrOutOfStock:db.products.filter(p=>stockStatus(p)!=='ok').slice(0,30).map(p=>[p.name,p.stock]),customerDues:db.customers.map(c=>[c.name,round2(custBal(c.id))]).filter(x=>x[1]>0).slice(0,20)})}
+  return JSON.stringify({business:db.settings.biz,currency:db.settings.cur,today:ld(),monthSales:round2(sum(S,s=>s.total)),monthProfit:round2(sum(S,s=>saleNet(s)-saleCogs(s))),allTimeProfit:round2(profitAll()),assets:B.assets,liabilities:B.liabs,equity:round2(B.equity),topProductsThisMonth:Object.entries(tp).sort((a,b)=>b[1]-a[1]).slice(0,10),lowOrOutOfStock:db.products.filter(needsStock).slice(0,30).map(p=>[p.name,p.stock]),customerDues:db.customers.map(c=>[c.name,round2(custBal(c.id))]).filter(x=>x[1]>0).slice(0,20)})}
 async function aiAsk(){const q=($('#aiq')||{}).value||'';if(!q.trim())return toast('Type a question',1);ui.aiq=q;ui.aiout='Thinking...';render();
   try{ui.aiout=await gem([{text:'You are a business advisor for an Indian retail shop. Answer briefly and practically using ONLY this live data (amounts in the shop currency). Data: '+snap()+'\nQuestion: '+q}])}catch(e){ui.aiout='Error: '+e.message}render()}
 VIEWS.ai=()=>`<h2>✨ AI Assistant</h2><div class="panel"><h3>🗣 Tell AI what to update</h3><textarea id="aicmd" rows="3" style="width:100%" placeholder="e.g. Add product Basmati Rice price 120 cost 95 stock 40 HSN 1006. Add asset laptop 60000. Rice price 125 aaga maathu. Electricity bill 3200 expense.">${esc(ui.aicmd||'')}</textarea><div class="row" style="margin-top:8px"><button data-act="aicmd">Prepare changes</button><span class="muted">AI shows the changes first. Nothing is saved until you press Apply. It never deletes.</span></div>${ui.aiplan&&ui.aiplan.length?`<div style="margin-top:8px"><b>Proposed changes:</b><ol>${ui.aiplan.map(a=>`<li>${esc(aiDesc(a))}</li>`).join('')}</ol><button class="g" data-act="aiapply">✔ Apply</button> <button class="w" data-act="aicancel">Cancel</button></div>`:''}${ui.aimsg?`<div id="aiout" style="margin-top:8px">${esc(ui.aimsg)}</div>`:''}</div><div class="panel"><div class="sug">${['How is my business this month?','Which items should I reorder?','Who owes me money and what should I do?','Explain my assets and liabilities','How can I increase profit?'].map(x=>`<button data-act="aiq" data-q="${esc(x)}">${esc(x)}</button>`).join('')}</div><textarea id="aiq" rows="3" style="width:100%" placeholder="Ask anything about your shop data...">${esc(ui.aiq||'')}</textarea><div class="row" style="margin-top:8px"><button data-act="aiask">Ask Gemini</button><span class="muted">Sends a summary of your shop numbers (not photos) to the AI provider chosen in Themes & AI Setup.</span></div></div>${ui.aiout?`<div class="panel"><h3>Answer</h3><div id="aiout">${esc(ui.aiout)}</div></div>`:''}`;
@@ -829,7 +830,10 @@ function drawModal(){openModal('Owner withdrawal',`<div class="frm"><div class="
   const amt=Number(f.amt)||0,qty=Number(f.qty)||0,p=f.pid?prod(f.pid):null;if(!(amt>0)&&!(p&&qty>0))throw new Error('Enter a cash amount, or a product with quantity');if(p&&qty>p.stock)throw new Error('Only '+p.stock+' in stock');
   const d={id:uid(),date:f.date||ld(),amount:amt,acct:f.acct,note:f.note};if(p&&qty>0){d.pid=p.id;d.qty=qty;d.cost=p.cost;p.stock=round2(p.stock-qty);db.moves.push({date:d.date,type:'Owner use',ref:'DRW',pid:p.id,qty:-qty,did:d.id})}
   db.drawings.push(d);save();toast('Recorded')})}
-function waText(s){const st=db.settings;return '*'+st.biz+'*\nInvoice: '+s.no+'\nDate: '+s.date+'\n'+s.lines.map(l=>l.name+' x'+l.qty+' = '+money(l.total)).join('\n')+'\n-----\nSubtotal: '+money(s.gross)+'\nDiscount: -'+money(s.disc)+'\nTax: '+money(s.tax)+'\n*TOTAL: '+money(s.total)+'*\nPaid by: '+s.method+'\n'+(st.footer||'')}
+function waText(s){const st=db.settings;return '*'+st.biz+'*\nInvoice: '+s.no+'\nDate: '+s.date+'\n'+s.lines.map(l=>l.name+' x'+l.qty+' = '+money(l.total)).join('\n')+'\n-----\nSubtotal: '+money(s.gross)+'\nDiscount: -'+money(s.disc)+'\nTax: '+money(s.tax)+'\n*TOTAL: '+money(s.total)+'*\nPaid by: '+s.method+waPaid(s)+'\n'+(st.footer||'')}
+function waPaid(s){const got=s.paidAmt!=null?s.paidAmt:(s.method==='Credit'?0:null),due=got==null?0:s.total-got;
+  if(due>0.005)return '\nPaid amount: '+money(got)+'\n*Balance due: '+money(due)+'*';
+  return s.tender!=null&&s.method!=='Credit'?'\nReceived: '+money(s.tender)+'\nChange: '+money(Math.max(0,s.tender-s.total)):''}
 function waSend(id){const s=db.sales.find(x=>x.id===id),c=cust(s.custId);let n=String((c&&c.phone)||'').replace(/[^\d+]/g,'');const cc=String(db.settings.cc||'94');if(n[0]==='+')n=n.slice(1);else if(n[0]==='0')n=cc+n.slice(1);else if(n.length===9||n.length===10)n=cc+n;window.open('https://wa.me/'+n+'?text='+encodeURIComponent(waText(s)),'_blank')}
 /* ---- v12: accuracy, day close, audit, data check ---- */
 const logA=(a,d)=>{db.audit.push({t:new Date().toISOString(),u:(ui.user||{}).name||'',a,d:d||''});if(db.audit.length>3000)db.audit.splice(0,db.audit.length-3000)};
@@ -1071,5 +1075,17 @@ auth.onAuthStateChanged(u=>{subs.forEach(f=>f());subs=[];base={};gate.style.disp
   if(localStorage.getItem('cloudJoined'))listen();else start().catch(fail)});
 document.getElementById('cf').onsubmit=e=>{e.preventDefault();msg('Signing in...');auth.signInWithEmailAndPassword(document.getElementById('ce').value.trim(),document.getElementById('cp').value).catch(fail)};
 })();
+</script>
+<script>
+document.addEventListener('click',e=>{const b=e.target.closest('[data-wadue]');if(!b)return;const c=cust(b.dataset.wadue),bal=custBal(c.id);
+  if(bal<=0.005)return toast('No outstanding balance',1);
+  let n=String(c.phone||'').replace(/[^\d+]/g,'');const cc=String(db.settings.cc||'94');if(n[0]==='+')n=n.slice(1);else if(n[0]==='0')n=cc+n.slice(1);else if(n.length===9||n.length===10)n=cc+n;
+  if(!n)toast('No phone number saved - choose the contact in WhatsApp');
+  const t='Dear '+c.name+',\nYour outstanding balance at *'+db.settings.biz+'* is *'+money(bal)+'*.\nPlease settle it at your convenience. Thank you.';
+  window.open('https://wa.me/'+n+'?text='+encodeURIComponent(t),'_blank')});
+</script>
+<script>
+document.addEventListener('click',e=>{const b=e.target.closest('[data-noalert]');if(!b)return;const p=prod(b.dataset.noalert);
+  if(p&&confirm('Remove "'+p.name+'" from low stock? The product is not deleted.')){p.noAlert=true;save();render();toast('Removed from low stock')}});
 </script>
 </body></html>
