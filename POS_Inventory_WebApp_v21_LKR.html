@@ -259,8 +259,8 @@ VIEWS.pos=()=>{
     <div class="fld"><label>Customer</label><select data-pos="cust">${opts(db.customers,ui.cust,c=>[c.id,c.name])}</select></div>
     <div class="fld"><label>Payment method</label><select data-pos="method">${opts(['Cash','Card','Bank Transfer','Credit'],ui.method,x=>[x,x==='Credit'?'Credit (pay later)':x])}</select></div>
     <div class="tot"><span>Subtotal</span><b>${money(sub)}</b></div><div class="tot"><span>Discount</span><b>-${money(dis)}</b></div><div class="tot"><span>Tax</span><b>${money(tax)}</b></div><div class="tot b"><span>TOTAL</span><span>${money(tot)}</span></div>
-    <div class="fld"><label>Amount received (optional)</label><input type="number" step="any" data-pos="tender" value="${esc(ui.tender)}" style="width:100%"></div>
-    ${ch!==null?`<div class="tot"><span>${ch>=0?'Change':'Balance due'}</span><b style="color:${ch>=0?'#2e9e6b':'#c0392b'}">${money(Math.abs(ch))}</b></div>`:''}
+    <div class="fld"><label>Amount received (part payment: type the amount paid now)</label><input type="number" step="any" data-pos="tender" value="${esc(ui.tender)}" style="width:100%"></div>
+    ${ch!==null?`<div class="tot"><span>${ch>=0?'Change':'Part payment - balance on credit'}</span><b style="color:${ch>=0?'#2e9e6b':'#c0392b'}">${money(Math.abs(ch))}</b></div>`:''}
     <button class="big g" data-act="complete" ${L.length?'':'disabled'}>${ui.editSale?'✔ Update Invoice':'✔ Complete Sale'}</button><div class="row" style="margin-top:8px"><button class="w" data-act="clearcart">Clear cart</button></div></div></div>`};
 function sugHTML(q){q=q.trim().toLowerCase();if(!q)return db.products.filter(p=>p.stock>0).slice(0,16).map(p=>`<button class="tile" data-add="${p.id}">${thumb(p,64)}<span>${esc(p.name)}</span><b>${money(p.price)}</b></button>`).join('');const m=db.products.filter(p=>p.name.toLowerCase().includes(q)||(p.barcode||'').toLowerCase().includes(q)).slice(0,8);
   return m.map(p=>`<button data-add="${p.id}">${thumb(p,22)} ${esc(p.name)} · ${money(p.price)} · min ${p.minPrice?money(p.minPrice):'-'}${isAdmin()?' · last buy '+money(lastBuy(p.id)):''} · stock ${p.stock}</button>`).join('')||'<span class="muted">No match</span>'}
@@ -273,6 +273,7 @@ function scan(code,fromCam){code=(code||'').trim();if(!code)return;const c=code.
   if(!p){toast('No product found for "'+code+'"',1);return}addToCart(p.id,fromCam)}
 function completeSaleOrig(){
   if(!ui.cart.length)return;const c=cust(ui.cust);
+  if(ui.method==='Credit'&&Number(ui.tender)>0)ui.method='Cash';
   if(ui.method==='Credit'&&c.id==='C0')return toast('Credit sale needs a named customer',1);
   const totNow=sum(cartCalc(),l=>l.total);let paidAmt=null;if(ui.method!=='Credit'&&ui.tender!==''&&Number(ui.tender)<totNow-0.005){if(c.id==='C0')return toast('Part payment needs a named customer (or enter the full amount)',1);paidAmt=Math.max(0,Number(ui.tender))}
   for(const it of ui.cart){const p=prod(it.pid);if(!p||!(it.qty>0))return toast('Invalid quantity',1);if(it.qty>p.stock)return toast(`Not enough stock: ${p.name} (available ${p.stock})`,1);
@@ -291,7 +292,7 @@ function completeSale(){if(!ui.editSale)return completeSaleOrig();
   const ns=db.sales.pop();db.sales.splice(idx,0,ns);ui.editSale=null;ui.keepSale=null;logA('Invoice edited',ns.no+': '+money(E.total)+' -> '+money(ns.total));save();toast('Invoice '+ns.no+' updated')}
 function receiptHTML(s){const st=db.settings;return `<div id="receipt"><h4>${esc(st.biz)}</h4><div class="c">${esc(st.addr)}<br>${esc(st.phone)}</div><hr><div>Invoice: <b>${s.no}</b></div><div>Date: ${s.date} ${s.time||''}</div><div>Customer: ${esc(cust(s.custId).name)}</div><div>Cashier: ${esc(s.user)}</div><hr>
   <table><tr><th style="text-align:left">Item</th><th>Qty</th><th style="text-align:right">Total</th></tr>${s.lines.map(l=>`<tr><td>${esc(l.name)}<br>&nbsp;@ ${money(l.price)}${l.discPct?` (-${l.discPct}%)`:''}</td><td class="c">${l.qty}</td><td style="text-align:right">${money(l.total)}</td></tr>`).join('')}</table><hr>
-  <table><tr><td>Subtotal</td><td style="text-align:right">${money(s.gross)}</td></tr><tr><td>Discount</td><td style="text-align:right">-${money(s.disc)}</td></tr><tr><td>Tax</td><td style="text-align:right">${money(s.tax)}</td></tr><tr><td><b>TOTAL</b></td><td style="text-align:right"><b>${money(s.total)}</b></td></tr><tr><td>Paid by</td><td style="text-align:right">${s.method==='Credit'?'Credit (pay later)':s.method}</td></tr>
+  <table><tr><td>Subtotal</td><td style="text-align:right">${money(s.gross)}</td></tr><tr><td>Discount</td><td style="text-align:right">-${money(s.disc)}</td></tr><tr><td>Tax</td><td style="text-align:right">${money(s.tax)}</td></tr><tr><td><b>TOTAL</b></td><td style="text-align:right"><b>${money(s.total)}</b></td></tr><tr><td>Paid by</td><td style="text-align:right">${s.method==='Credit'?'Credit (pay later)':s.method+(sp(s)<s.total-0.005?' (Part payment)':'')}</td></tr>
   ${s.tender!=null&&s.method!=='Credit'?`<tr><td>Received</td><td style="text-align:right">${money(s.tender)}</td></tr>${s.paidAmt!=null&&s.paidAmt<s.total-0.005?`<tr><td><b>Balance due</b></td><td style="text-align:right"><b>${money(s.total-s.paidAmt)}</b></td></tr>`:`<tr><td>Change</td><td style="text-align:right">${money(Math.max(0,s.tender-s.total))}</td></tr>`}`:''}</table><hr><div class="c">${esc(st.footer)}</div></div>`}
 function showReceipt(id){const s=db.sales.find(x=>x.id===id);openModal('Receipt '+s.no,receiptHTML(s)+'<div class="row" style="justify-content:center;margin-top:12px"><button type="button" data-act="print">🖨 Print</button> <button type="button" class="g" data-act="wa" data-id="'+s.id+'">WhatsApp</button></div>',null,{noSave:true})}
 
@@ -487,7 +488,7 @@ VIEWS.reports=()=>{const [a,b]=range(),inR=d=>d>=a&&d<=b;const S=db.sales.filter
   const pur=sum(db.purchases.filter(p=>inR(p.date)),p=>p.total)-sum(db.pret.filter(r=>inR(r.date)),r=>r.total),dep=depIn(a,b),gain=gainIn(a,b);
   const byP={};S.forEach(s=>s.lines.forEach(l=>{const o=byP[l.name]||(byP[l.name]={q:0,n:0,c:0});o.q+=l.qty-l.ret;o.n+=l.net*(l.qty-l.ret)/l.qty;o.c+=l.cost*(l.qty-l.ret)}));
   const prow=Object.entries(byP).sort((x,y)=>y[1].q-x[1].q);
-  const byM={};S.forEach(s=>byM[s.method]=(byM[s.method]||0)+s.total-s.retTotal);
+  const byM={},addM=(k,v)=>{if(Math.abs(v)>0.005)byM[k]=(byM[k]||0)+v};S.forEach(s=>{if(s.method==='Credit'){addM('Credit',s.total-s.retTotal);return}addM(s.method,sp(s)-s.retTotal);addM('Credit',s.total-sp(s))});
   const ex={};db.expenses.filter(e=>e.type==='Expense'&&inR(e.date)).forEach(e=>ex[e.cat]=(ex[e.cat]||0)+e.amount);
   const cutoff=addDays(ld(),-90),recent=new Set();db.sales.filter(s=>s.date>=cutoff).forEach(s=>s.lines.forEach(l=>recent.add(l.pid)));
   const slow=db.products.filter(p=>p.stock>0&&!recent.has(p.id));
@@ -830,7 +831,7 @@ function drawModal(){openModal('Owner withdrawal',`<div class="frm"><div class="
   const amt=Number(f.amt)||0,qty=Number(f.qty)||0,p=f.pid?prod(f.pid):null;if(!(amt>0)&&!(p&&qty>0))throw new Error('Enter a cash amount, or a product with quantity');if(p&&qty>p.stock)throw new Error('Only '+p.stock+' in stock');
   const d={id:uid(),date:f.date||ld(),amount:amt,acct:f.acct,note:f.note};if(p&&qty>0){d.pid=p.id;d.qty=qty;d.cost=p.cost;p.stock=round2(p.stock-qty);db.moves.push({date:d.date,type:'Owner use',ref:'DRW',pid:p.id,qty:-qty,did:d.id})}
   db.drawings.push(d);save();toast('Recorded')})}
-function waText(s){const st=db.settings;return '*'+st.biz+'*\nInvoice: '+s.no+'\nDate: '+s.date+'\n'+s.lines.map(l=>l.name+' x'+l.qty+' = '+money(l.total)).join('\n')+'\n-----\nSubtotal: '+money(s.gross)+'\nDiscount: -'+money(s.disc)+'\nTax: '+money(s.tax)+'\n*TOTAL: '+money(s.total)+'*\nPaid by: '+s.method+waPaid(s)+'\n'+(st.footer||'')}
+function waText(s){const st=db.settings;return '*'+st.biz+'*\nInvoice: '+s.no+'\nDate: '+s.date+'\n'+s.lines.map(l=>l.name+' x'+l.qty+' = '+money(l.total)).join('\n')+'\n-----\nSubtotal: '+money(s.gross)+'\nDiscount: -'+money(s.disc)+'\nTax: '+money(s.tax)+'\n*TOTAL: '+money(s.total)+'*\nPaid by: '+s.method+(s.method!=='Credit'&&sp(s)<s.total-0.005?' (Part payment)':'')+waPaid(s)+'\n'+(st.footer||'')}
 function waPaid(s){const got=s.paidAmt!=null?s.paidAmt:(s.method==='Credit'?0:null),due=got==null?0:s.total-got;
   if(due>0.005)return '\nPaid amount: '+money(got)+'\n*Balance due: '+money(due)+'*';
   return s.tender!=null&&s.method!=='Credit'?'\nReceived: '+money(s.tender)+'\nChange: '+money(Math.max(0,s.tender-s.total)):''}
