@@ -128,7 +128,7 @@ const sp=s=>s.paidAmt!=null?s.paidAmt:(s.method==='Credit'?0:s.total);
 const custBal=id=>sum(db.sales.filter(s=>s.custId===id),s=>s.total-sp(s))-sum(db.returns.filter(r=>r.custId===id&&r.method==='Balance'),r=>r.total)-sum(db.payments.filter(p=>p.type==='cust'&&p.id===id),p=>p.amount);
 const paidNow=p=>p.paidAmt!=null?p.paidAmt:(p.paid?p.total:0);
 const payTag=p=>paidNow(p)>=p.total-0.005?'Paid':(paidNow(p)>0?'<span class="tag low">Part - due '+money(p.total-paidNow(p))+'</span>':'<span class="tag low">Credit</span>');
-const suppBal=id=>sum(db.purchases.filter(p=>p.suppId===id),p=>p.total-paidNow(p))-sum(db.pret.filter(r=>r.suppId===id&&r.method==='Balance'),r=>r.total)-sum(db.payments.filter(p=>p.type==='supp'&&p.id===id),p=>p.amount);
+const suppBal=id=>((db.suppliers.find(s=>s.id===id)||{}).opening||0)+sum(db.purchases.filter(p=>p.suppId===id),p=>p.total-paidNow(p))-sum(db.pret.filter(r=>r.suppId===id&&r.method==='Balance'),r=>r.total)-sum(db.payments.filter(p=>p.type==='supp'&&p.id===id),p=>p.amount);
 const saleNet=s=>s.net-(s.retNet||0), saleCogs=s=>s.cogs-(s.retCogs||0);
 
 function createSale(o){
@@ -471,8 +471,8 @@ function payModal(type,id){const e=type==='cust'?cust(id):supp(id),bal=type==='c
    const a=Number(f.amt);if(!(a>0))throw new Error('Enter an amount');db.payments.push({id:uid(),type,id,amount:a,method:f.m,acct:f.acct||'',date:f.date||ld()});save();toast('Payment recorded');if(type==='cust')autoSMS('paid',{custId:id,paid:a})})}
 VIEWS.suppliers=()=>`<h2>Suppliers</h2><div class="panel"><div class="row"><button class="g" data-act="adds">+ Add supplier</button></div><table><tr><th>Company</th><th>Contact</th><th>Phone</th><th class="r">Total purchases</th><th class="r">Outstanding</th><th></th></tr>
  ${db.suppliers.map(s=>`<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.contact)}</td><td>${esc(s.phone)}</td><td class="r">${money(sum(db.purchases.filter(p=>p.suppId===s.id),p=>p.total))}</td><td class="r"><b>${money(suppBal(s.id))}</b></td><td><button class="sm" data-act="shist" data-id="${s.id}">History</button> <button class="sm a" data-act="pays" data-id="${s.id}">Pay</button> <button class="sm w" data-act="edsupp" data-id="${s.id}">Edit</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">No suppliers</td></tr>'}</table></div>`;
-function suppModal(id){const s=id?supp(id):{};openModal(id?'Edit supplier':'Add supplier',`<div class="frm"><div class="fld"><label>Company *</label><input name="name" value="${esc(s.name)}" required></div><div class="fld"><label>Contact person</label><input name="contact" value="${esc(s.contact)}"></div><div class="fld"><label>Phone</label><input name="phone" value="${esc(s.phone)}"></div><div class="fld"><label>Address</label><input name="addr" value="${esc(s.addr)}"></div></div>`,f=>{
-  if(!f.name.trim())throw new Error('Name required');const d={name:f.name.trim(),contact:f.contact,phone:f.phone,addr:f.addr};if(id)Object.assign(s,d);else{db.counters.sid++;d.id='S'+db.counters.sid;db.suppliers.push(d)}save()})}
+function suppModal(id){const s=id?supp(id):{};openModal(id?'Edit supplier':'Add supplier',`<div class="frm"><div class="fld"><label>Company *</label><input name="name" value="${esc(s.name)}" required></div><div class="fld"><label>Contact person</label><input name="contact" value="${esc(s.contact)}"></div><div class="fld"><label>Phone</label><input name="phone" value="${esc(s.phone)}"></div><div class="fld"><label>Address</label><input name="addr" value="${esc(s.addr)}"></div><div class="fld"><label>Old credit (before this app)</label><input type="number" step="any" min="0" name="opening" value="${s.opening||0}"></div><div class="fld"><label>Old credit date</label><input type="date" name="openDate" value="${s.openDate||ld()}"></div></div>`,f=>{
+  if(!f.name.trim())throw new Error('Name required');const d={name:f.name.trim(),contact:f.contact,phone:f.phone,addr:f.addr,opening:Math.max(0,Number(f.opening)||0),openDate:f.openDate||ld()};if(id)Object.assign(s,d);else{db.counters.sid++;d.id='S'+db.counters.sid;db.suppliers.push(d)}save()})}
 
 /* ---- Expenses ---- */
 VIEWS.expenses=()=>{const m=ld().slice(0,7);const list=db.expenses.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,200);
@@ -593,6 +593,7 @@ function custDue(id){const bal=custBal(id);if(bal<=0.005)return{bal,oldest:null,
   const oldest=fifo(items,sum(items,i=>i.amt)-bal);const age=oldest?daysBetween(oldest,ld()):0;return{bal,oldest,age,over:Math.max(0,age-db.settings.creditDays)}}
 function suppDue(id){const bal=suppBal(id);if(bal<=0.005)return{bal,oldest:null,age:0,over:0};
   const items=db.purchases.filter(p=>p.suppId===id&&paidNow(p)<p.total-0.005).map(p=>({date:p.date,amt:p.total-paidNow(p)}));
+  const o=db.suppliers.find(s=>s.id===id)||{};if(o.opening>0)items.push({date:o.openDate||ld(),amt:o.opening});
   const oldest=fifo(items,sum(items,i=>i.amt)-bal);const age=oldest?daysBetween(oldest,ld()):0;return{bal,oldest,age,over:Math.max(0,age-db.settings.supDays)}}
 const custDues=()=>db.customers.filter(c=>c.id!=='C0').map(c=>Object.assign({c},custDue(c.id))).filter(x=>x.bal>0.005).sort((a,b)=>b.over-a.over||b.bal-a.bal);
 const suppDues=()=>db.suppliers.map(s=>Object.assign({s},suppDue(s.id))).filter(x=>x.bal>0.005).sort((a,b)=>b.over-a.over||b.bal-a.bal);
@@ -817,7 +818,7 @@ function stockLedger(id){const p=prod(id),L=db.moves.filter(m=>m.pid===id).slice
   openModal('Stock ledger - '+p.name,`<table><tr><th>Date</th><th>Type</th><th>Ref</th><th class="r">In / Out</th><th class="r">Balance</th></tr>${L.map(m=>{run+=m.qty;return `<tr><td>${m.date}</td><td>${esc(m.type)}</td><td>${esc(m.ref)}</td><td class="r">${m.qty>0?'+':''}${round2(m.qty)}</td><td class="r">${round2(run)}</td></tr>`}).join('')||'<tr><td colspan="5" class="muted">No movements</td></tr>'}</table><p class="muted">Current stock: <b>${p.stock}</b></p>`,null,{noSave:true})}
 function ledgerRows(t,sel){let rows=[],open=0;
   if(t==='cust'){db.sales.filter(s=>s.custId===sel&&s.total-sp(s)>0.005).forEach(s=>{rows.push([s.date,'Sale '+s.no,s.total,0]);if(sp(s)>0)rows.push([s.date,'Received at sale '+s.no,0,sp(s)])});db.returns.filter(r=>r.custId===sel&&r.method==='Balance').forEach(r=>rows.push([r.date,'Return '+r.no,0,r.total]));db.payments.filter(x=>x.type==='cust'&&x.id===sel).forEach(x=>rows.push([x.date,'Received ('+x.method+')',0,x.amount]))}
-  if(t==='supp'){db.purchases.filter(x=>x.suppId===sel).forEach(x=>{rows.push([x.date,'Purchase '+x.no,0,x.total]);if(paidNow(x)>0)rows.push([x.date,'Paid at purchase '+x.no,paidNow(x),0])});db.pret.filter(x=>x.suppId===sel&&x.method==='Balance').forEach(x=>rows.push([x.date,'Purchase return '+x.no,x.total,0]));db.payments.filter(x=>x.type==='supp'&&x.id===sel).forEach(x=>rows.push([x.date,'Paid ('+x.method+')',x.amount,0]))}
+  if(t==='supp'){const o=db.suppliers.find(s=>s.id===sel)||{};if(o.opening>0)rows.push([o.openDate||ld(),'Old credit (opening)',0,o.opening]);db.purchases.filter(x=>x.suppId===sel).forEach(x=>{rows.push([x.date,'Purchase '+x.no,0,x.total]);if(paidNow(x)>0)rows.push([x.date,'Paid at purchase '+x.no,paidNow(x),0])});db.pret.filter(x=>x.suppId===sel&&x.method==='Balance').forEach(x=>rows.push([x.date,'Purchase return '+x.no,x.total,0]));db.payments.filter(x=>x.type==='supp'&&x.id===sel).forEach(x=>rows.push([x.date,'Paid ('+x.method+')',x.amount,0]))}
   if(t==='acc'){open=accOpen(sel);flows().filter(f=>f.acct===sel).forEach(f=>rows.push([f.date,f.desc,f.amt>0?f.amt:0,f.amt<0?-f.amt:0]))}
   if(t==='own')db.drawings.forEach(d=>{const pr=d.pid?prod(d.pid):null;rows.push([d.date,'Withdrawal'+(d.amount?' cash':'')+(pr?' '+pr.name+' ×'+d.qty:''),(d.amount||0)+(pr?d.qty*d.cost:0),0])});
   return{rows:rows.sort((a,b)=>a[0].localeCompare(b[0])),open}}
@@ -1088,5 +1089,27 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-wadue]');i
 <script>
 document.addEventListener('click',e=>{const b=e.target.closest('[data-noalert]');if(!b)return;const p=prod(b.dataset.noalert);
   if(p&&confirm('Remove "'+p.name+'" from low stock? The product is not deleted.')){p.noAlert=true;save();render();toast('Removed from low stock')}});
+</script>
+<script>
+function journal(){const J=[],add=(date,desc,dr,cr,amt)=>{if(Math.abs(amt)<0.005)return;if(amt<0){[dr,cr]=[cr,dr];amt=-amt}J.push({date:date||'',desc,dr,cr,amt})};
+  const map={Sales:'Sales',Refund:'Sales returns','Customer receipt':'Accounts receivable','Supplier payment':'Accounts payable',Purchase:'Purchases',Expense:'Expenses','Other Income':'Other income',Drawings:'Owner drawings',Asset:'Fixed assets','Asset sale':'Fixed assets','Purchase return':'Purchase returns',Liability:'Other liabilities'};
+  [['cash'],...db.banks.map(b=>[b.id])].forEach(([a])=>add('','Opening balance',accName(a),'Capital (opening)',accOpen(a)));
+  db.suppliers.forEach(s=>add(s.openDate,'Old credit - '+s.name,'Capital (opening)','Accounts payable',s.opening||0));
+  flows().forEach(f=>{let c=map[f.type];if(f.type==='Loan')c=/^Loan (received|repayment to)/.test(f.desc)?'Loans payable':'Loans receivable';add(f.date,f.desc,accName(f.acct),c||'Transfers / adjustments',f.amt)});
+  db.loans.forEach(l=>{if(l.noFlow)l.type==='taken'?add(l.start,'Old loan - '+l.lender,'Capital (opening)','Loans payable',l.principal):add(l.start,'Old loan - '+l.lender,'Loans receivable','Capital (opening)',l.principal)});
+  db.sales.forEach(s=>add(s.date,'Credit part of '+s.no,'Accounts receivable','Sales',s.total-sp(s)));
+  db.returns.forEach(r=>{if(r.method==='Balance')add(r.date,'Return '+r.no,'Sales returns','Accounts receivable',r.total)});
+  db.purchases.forEach(p=>add(p.date,'Credit part of '+p.no,'Purchases','Accounts payable',p.total-paidNow(p)));
+  db.pret.forEach(r=>{if(r.method==='Balance')add(r.date,'Purchase return '+r.no,'Accounts payable','Purchase returns',r.total)});
+  return J.sort((a,b)=>a.date.localeCompare(b.date))}
+NAV.splice(NAV.findIndex(n=>n[0]==='ledger')+1,0,['journal','Journal & Trial Balance','📘']);
+VIEWS.journal=()=>{const J=journal(),T={};J.forEach(j=>{T[j.dr]=(T[j.dr]||0)+j.amt;T[j.cr]=(T[j.cr]||0)-j.amt});
+  const rows=Object.entries(T).filter(([,v])=>Math.abs(v)>0.005).sort(),dr=sum(rows,r=>Math.max(0,r[1])),cr=sum(rows,r=>Math.max(0,-r[1]));
+  const B=bs(),val=n=>sum(B.assets.filter(r=>r[0]===n),r=>r[1])+sum(B.liabs.filter(r=>r[0]===n),r=>r[1]),get=n=>T[n]||0;
+  const chk=[['Cash in hand',get('Cash in hand'),B.cash],...db.banks.map(b=>[accName(b.id),get(accName(b.id)),balances()[b.id]]),['Customers owe (net)',get('Accounts receivable'),B.rec-val('Customer advances / credits')],['You owe suppliers (net)',-get('Accounts payable'),B.pay-val('Supplier advances')],['Loans taken',-get('Loans payable'),B.lt],['Loans given',get('Loans receivable'),B.lg]];
+  const td=v=>'<td class="r">'+(v>0.005?money(v):'')+'</td>';
+  return '<h2>📘 Journal & Trial Balance</h2><div class="panel"><h3>Trial Balance</h3><table><tr><th>Account</th><th class="r">Debit</th><th class="r">Credit</th></tr>'+rows.map(([n,v])=>'<tr><td>'+esc(n)+'</td>'+td(v)+td(-v)+'</tr>').join('')+'<tr><td><b>TOTAL</b></td>'+td(dr)+td(cr)+'</tr></table></div>'
+  +'<div class="panel"><h3>Check: Journal vs Balance Sheet</h3><table><tr><th>Account</th><th class="r">Journal</th><th class="r">Balance Sheet</th><th>Result</th></tr>'+chk.map(([n,a,b])=>'<tr><td>'+esc(n)+'</td><td class="r">'+money(a)+'</td><td class="r">'+money(b)+'</td><td>'+(Math.abs(a-b)<0.01?'✔ OK':'⚠ Difference '+money(a-b))+'</td></tr>').join('')+'</table></div>'
+  +'<div class="panel"><h3>Journal (latest 300 entries)</h3><table><tr><th>Date</th><th>Particulars</th><th>Debit (Dr)</th><th>Credit (Cr)</th><th class="r">Amount</th></tr>'+J.slice(-300).reverse().map(j=>'<tr><td>'+esc(j.date)+'</td><td>'+esc(j.desc)+'</td><td>'+esc(j.dr)+'</td><td>'+esc(j.cr)+'</td><td class="r">'+money(j.amt)+'</td></tr>').join('')+'</table></div>'};
 </script>
 </body></html>
