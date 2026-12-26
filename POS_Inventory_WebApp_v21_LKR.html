@@ -310,11 +310,11 @@ function returnModal(id){const s=db.sales.find(x=>x.id===id);
     createReturn(s,items,f.restock==='1',f.method,f.reason);save();toast('Return recorded')},{saveLabel:'Record return'})}
 
 /* ---- Products ---- */
-function prodRows(){const q=ui.ps.toLowerCase();return db.products.filter(p=>!q||p.name.toLowerCase().includes(q)||(p.barcode||'').toLowerCase().includes(q)||(p.category||'').toLowerCase().includes(q)).map(p=>{const st=stockStatus(p),ex=expStatus(p);
+function prodRows(){const q=ui.ps.toLowerCase();return db.products.filter(p=>ui.sf==='low'?needsStock(p):ui.sf==='out'?needsStock(p)&&p.stock<=0:true).filter(p=>!q||p.name.toLowerCase().includes(q)||(p.barcode||'').toLowerCase().includes(q)||(p.category||'').toLowerCase().includes(q)).map(p=>{const st=stockStatus(p),ex=expStatus(p);
   return `<tr><td>${thumb(p,44)} <span class="muted">${esc(p.barcode)}</span> <button class="sm w" data-label="${p.id}" title="Print barcode label">🏷 Label</button></td><td><b>${esc(p.name)}</b><div class="muted">${esc(p.category||'')}${p.hsn?' · HSN '+esc(p.hsn):''}</div></td>${isAdmin()?`<td class="r">${money(p.cost)}</td>`:''}<td class="r">${money(p.price)}</td><td class="r">${p.minPrice?money(p.minPrice):'-'}</td><td class="r">${p.stock} ${esc(p.unit||'')}</td>
   <td><span class="tag ${st}">${st==='out'?'OUT':st==='low'?'LOW':'OK'}</span> ${ex?`<span class="tag exp">${ex==='exp'?'EXPIRED':'EXPIRING'}</span>`:''}<div class="muted">${p.exp?'exp '+p.exp:''}</div></td>
   <td>${isAdmin()?`<button class="sm" data-act="editp" data-id="${p.id}">Edit</button> <button class="sm w" data-act="adjp" data-id="${p.id}">Stock</button> <button class="sm r2" data-act="delp" data-id="${p.id}">✕</button>`:''}</td></tr>`}).join('')||'<tr><td colspan="8" class="muted">No products</td></tr>'}
-VIEWS.products=()=>`<h2>Products & Inventory</h2><div class="panel"><div class="row"><input id="ps" placeholder="Search name, barcode, category..." style="width:300px" value="${esc(ui.ps)}">${isAdmin()?'<button class="g" data-act="addp">+ Add product</button><button class="w" data-act="exportprod">Export CSV</button>':''}<span class="muted">Total stock value: ${isAdmin()?money(sum(db.products,p=>p.stock*p.cost)):'-'}</span></div>
+VIEWS.products=()=>`<h2>Products & Inventory</h2><div class="panel"><div class="row"><input id="ps" placeholder="Search name, barcode, category..." style="width:300px" value="${esc(ui.ps)}"><select id="sf" style="width:auto">${[['','All products'],['low','Low + out of stock'],['out','Out of stock only']].map(o=>`<option value="${o[0]}" ${(ui.sf||'')===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select>${isAdmin()?'<button class="g" data-act="addp">+ Add product</button><button class="w" data-act="exportprod">Export CSV</button>':''}<span class="muted">Total stock value: ${isAdmin()?money(sum(db.products,p=>p.stock*p.cost)):'-'}</span></div>
  <table><tr><th>Barcode</th><th>Product</th>${isAdmin()?'<th class="r">Cost</th>':''}<th class="r">Price</th><th class="r">Min price</th><th class="r">Stock</th><th>Status</th><th></th></tr><tbody id="tbl">${prodRows()}</tbody></table></div>`;
 function productModal(id,pre){const p=id?prod(id):(pre||{});const cats=[...new Set(db.products.map(x=>x.category).filter(Boolean))];
   openModal(id?'Edit product':'Add product',`<datalist id="cats">${cats.map(c=>`<option>${esc(c)}</option>`).join('')}</datalist><div class="frm">
@@ -1111,5 +1111,19 @@ VIEWS.journal=()=>{const J=journal(),T={};J.forEach(j=>{T[j.dr]=(T[j.dr]||0)+j.a
   return '<h2>📘 Journal & Trial Balance</h2><div class="panel"><h3>Trial Balance</h3><table><tr><th>Account</th><th class="r">Debit</th><th class="r">Credit</th></tr>'+rows.map(([n,v])=>'<tr><td>'+esc(n)+'</td>'+td(v)+td(-v)+'</tr>').join('')+'<tr><td><b>TOTAL</b></td>'+td(dr)+td(cr)+'</tr></table></div>'
   +'<div class="panel"><h3>Check: Journal vs Balance Sheet</h3><table><tr><th>Account</th><th class="r">Journal</th><th class="r">Balance Sheet</th><th>Result</th></tr>'+chk.map(([n,a,b])=>'<tr><td>'+esc(n)+'</td><td class="r">'+money(a)+'</td><td class="r">'+money(b)+'</td><td>'+(Math.abs(a-b)<0.01?'✔ OK':'⚠ Difference '+money(a-b))+'</td></tr>').join('')+'</table></div>'
   +'<div class="panel"><h3>Journal (latest 300 entries)</h3><table><tr><th>Date</th><th>Particulars</th><th>Debit (Dr)</th><th>Credit (Cr)</th><th class="r">Amount</th></tr>'+J.slice(-300).reverse().map(j=>'<tr><td>'+esc(j.date)+'</td><td>'+esc(j.desc)+'</td><td>'+esc(j.dr)+'</td><td>'+esc(j.cr)+'</td><td class="r">'+money(j.amt)+'</td></tr>').join('')+'</table></div>'};
+</script>
+<script>
+document.addEventListener('change',e=>{if(e.target.id!=='sf')return;ui.sf=e.target.value;document.getElementById('tbl').innerHTML=prodRows()});
+</script>
+<script>
+new MutationObserver(()=>document.querySelectorAll('select[name=pid]:not([data-s])').forEach(sel=>{sel.dataset.s='1';
+  const all=[...sel.options],box=document.createElement('input');box.type='search';box.className='psearch';box.placeholder='🔍 Search name or barcode';box.style.cssText='width:100%;margin-bottom:4px';
+  sel.before(box);
+  box.onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};
+  box.oninput=()=>{const q=box.value.trim().toLowerCase(),prev=sel.value;
+    const m=all.filter(o=>{if(!o.value)return true;const p=prod(o.value)||{};return !q||o.text.toLowerCase().includes(q)||String(p.barcode||'').toLowerCase().includes(q)});
+    sel.replaceChildren(...m);const real=m.filter(o=>o.value);
+    sel.value=q&&real.length?real[0].value:(m.some(o=>o.value===prev)?prev:(m[0]||{}).value||'');
+    sel.dispatchEvent(new Event('change',{bubbles:true}))}})).observe(document.body,{childList:true,subtree:true});
 </script>
 </body></html>
