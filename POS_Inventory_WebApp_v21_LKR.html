@@ -307,6 +307,9 @@ function returnModal(id){const s=db.sales.find(x=>x.id===id);
   <div class="fld"><label>Reason</label><input name="reason" placeholder="e.g. damaged, wrong item"></div>`,f=>{
     const items=[];s.lines.forEach((l,i)=>{const q=Number(f['r'+i])||0;if(q<0||q>l.qty-l.ret)throw new Error('Invalid quantity for '+l.name);if(q>0)items.push({i,qty:q})});
     if(!items.length)throw new Error('Enter a quantity to return');if(f.method==='Balance'&&s.custId==='C0')throw new Error('Balance adjustment needs a named customer');
+    if(f.method!=='Balance'){const val=items.reduce((t,x)=>t+x.qty*(s.lines[x.i].net+s.lines[x.i].tax)/s.lines[x.i].qty,0),
+      paid=sp(s)-db.returns.filter(r=>r.saleNo===s.no&&r.method!=='Balance').reduce((t,r)=>t+r.total,0);
+      if(val>paid+0.01)throw new Error('Only '+money(Math.max(0,paid))+' was paid on this bill. Choose "Reduce customer balance" for the unpaid part.')}
     createReturn(s,items,f.restock==='1',f.method,f.reason);save();toast('Return recorded')},{saveLabel:'Record return'})}
 
 /* ---- Products ---- */
@@ -466,7 +469,7 @@ function custRows(){const q=ui.cs.toLowerCase();return db.customers.filter(c=>!q
   <td><button class="sm" data-act="hist" data-id="${c.id}">History</button> ${c.id!=='C0'?`<button class="sm" data-act="smsc" data-id="${c.id}">📩 SMS</button> <button class="sm g" data-wadue="${c.id}">🟢 WhatsApp</button> <button class="sm a" data-act="payc" data-id="${c.id}">Receive pay</button> <button class="sm w" data-act="editc" data-id="${c.id}">Edit</button>`:''}</td></tr>`}).join('')}
 function custModal(id){const c=id?cust(id):{};openModal(id?'Edit customer':'Add customer',`<div class="frm"><div class="fld"><label>Name *</label><input name="name" value="${esc(c.name)}" required></div><div class="fld"><label>Phone</label><input name="phone" value="${esc(c.phone)}"></div></div><div class="fld"><label>Address</label><input name="addr" value="${esc(c.addr)}" style="width:100%"></div><div class="frm"><div class="fld"><label>Old credit (before this app)</label><input type="number" step="any" min="0" name="opening" value="${c.opening||0}"></div><div class="fld"><label>Old credit date</label><input type="date" name="openDate" value="${c.openDate||ld()}"></div></div>`,f=>{
   const old={opening:Math.max(0,Number(f.opening)||0),openDate:f.openDate||ld()};
-  if(!f.name.trim())throw new Error('Name required');if(id)Object.assign(c,{name:f.name.trim(),phone:f.phone,addr:f.addr},old);else{db.counters.cid++;db.customers.push({id:'C'+db.counters.cid,name:f.name.trim(),phone:f.phone,addr:f.addr,...old})}save()})}
+  if(!f.name.trim())throw new Error('Name required');if(id)Object.assign(c,{name:f.name.trim(),phone:f.phone,addr:f.addr},old);else{db.counters.cid++;db.customers.push({id:'C'+uid(),name:f.name.trim(),phone:f.phone,addr:f.addr,...old})}save()})}
 function payModal(type,id){const e=type==='cust'?cust(id):supp(id),bal=type==='cust'?custBal(id):suppBal(id);
   openModal((type==='cust'?'Receive payment from ':'Pay supplier ')+e.name,`<p>Outstanding: <b>${money(bal)}</b></p><div class="frm"><div class="fld"><label>Amount</label><input type="number" step="any" min="0.01" name="amt" value="${round2(Math.max(0,bal))}" required></div><div class="fld"><label>Method</label><select name="m"><option>Cash</option><option>Card</option><option>Bank Transfer</option></select></div><div class="fld"><label>${type==='cust'?'Deposit into':'Pay from'}</label><select name="acct"><option value="">Auto (Cash→Cash in hand, others→default bank)</option>${accOpts('')}</select></div><div class="fld"><label>Date</label><input type="date" name="date" value="${ld()}"></div></div>`,f=>{
    const a=Number(f.amt);if(!(a>0))throw new Error('Enter an amount');db.payments.push({pk:uid(),type,id,amount:a,method:f.m,acct:f.acct||'',date:f.date||ld()});save();toast('Payment recorded');if(type==='cust')autoSMS('paid',{custId:id,paid:a})})}
@@ -796,7 +799,7 @@ function aiRun(a){const n=x=>Number(x)||0,t=ld();switch(a.do){
   case'add_product':{if(!a.name)throw new Error('name missing');if(findP(a.name))throw new Error(a.name+' already exists');const d={id:uid(),name:a.name,barcode:'',category:a.category||'',unit:a.unit||'pcs',cost:n(a.cost),price:n(a.price),tax:a.tax==null||a.tax===''?null:n(a.tax),min:null,exp:'',hsn:a.hsn||'',img:'',stock:n(a.stock)};db.products.push(d);if(d.stock)db.moves.push({date:t,type:'Opening',ref:'-',pid:d.id,qty:d.stock});return}
   case'set_price':{const p=findP(a.name);if(!p)throw new Error('No product '+a.name);if(!(n(a.price)>=0))throw new Error('bad price');p.price=n(a.price);return}
   case'add_stock':{const p=findP(a.name),q=n(a.qty);if(!p)throw new Error('No product '+a.name);if(!q)throw new Error('qty missing');if(p.stock+q<0)throw new Error('stock would go below 0');p.stock+=q;db.moves.push({date:t,type:'Adjust: AI',ref:'-',pid:p.id,qty:q});return}
-  case'add_customer':{if(!a.name)throw new Error('name missing');db.counters.cid++;db.customers.push({id:'C'+db.counters.cid,name:a.name,phone:a.phone||'',addr:a.addr||''});return}
+  case'add_customer':{if(!a.name)throw new Error('name missing');db.counters.cid++;db.customers.push({id:'C'+uid(),name:a.name,phone:a.phone||'',addr:a.addr||''});return}
   case'add_supplier':{if(!a.name)throw new Error('name missing');db.counters.sid++;db.suppliers.push({id:'S'+db.counters.sid,name:a.name,contact:a.contact||'',phone:a.phone||'',addr:a.addr||''});return}
   case'add_asset':{if(!a.name||!(n(a.cost)>=0))throw new Error('asset needs name and cost');db.assets.push({id:uid(),name:a.name,cat:ASSET_CATS.includes(a.cat)?a.cat:'Other',date:a.date||t,cost:n(a.cost),life:n(a.life),salvage:n(a.salvage),note:'',acct:a.paid_from==='none'?'none':(a.paid_from==='bank'?(db.settings.defaultBank||'cash'):'cash')});return}
   case'add_liability':{if(!a.name||!(n(a.amount)>=0))throw new Error('liability needs name and amount');db.liabs.push({id:uid(),name:a.name,cat:LIAB_CATS.includes(a.cat)?a.cat:'Other',date:t,due:a.due||'',amount:n(a.amount),paid:0,note:''});return}
@@ -994,7 +997,7 @@ function barcodeSVG(t){const v=[...t].map(c=>c.charCodeAt(0)-32);if(v.some(n=>n<
   const sum=v.reduce((a,n,i)=>a+n*(i+1),start)%103;let x=10,r='';
   [start,...v,sum,106].forEach(n=>[...C128[n]].forEach((w,i)=>{if(i%2===0)r+='<rect x="'+x+'" width="'+w+'" height="40"/>';x+=+w}));
   return '<svg viewBox="0 0 '+(x+10)+' 40" preserveAspectRatio="none" shape-rendering="crispEdges">'+r+'</svg>'}
-function fillBarcodes(){if(!db||!db.products)return;const used=new Set(db.products.map(p=>String(p.barcode||'')));let n=20000000;
+function fillBarcodes(){if(!db||!db.products)return;const used=new Set(db.products.map(p=>String(p.barcode||'')));let n=20000000+Math.max(0,(localStorage.getItem('devLetter')||'A').charCodeAt(0)-65)*1000000;
   db.products.forEach(p=>{if(!String(p.barcode||'').trim()){do n++;while(used.has(String(n)));p.barcode=String(n);used.add(p.barcode)}})}
 const dmy=d=>d?d.split('-').reverse().join('/'):'';
 function labelHTML(p,w=50,h=30){const sd=x=>w<55?dmy(x).replace(/\/\d\d(\d\d)$/,'/$1'):dmy(x);
